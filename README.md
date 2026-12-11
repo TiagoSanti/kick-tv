@@ -129,6 +129,8 @@ O app não está na loja; cada TV precisa de um PC com o Tizen Studio **na mesma
 
 Sem o DUID no certificado, a instalação é recusada pela TV.
 
+Não há versão web para abrir no navegador da TV: a playlist principal da IVS só pode ser lida por páginas sem origem, como o app instalado, e não por sites hospedados.
+
 ### Depuração remota
 
 Para inspecionar o app rodando na TV pelo Chrome DevTools Protocol:

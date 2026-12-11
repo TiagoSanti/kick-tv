@@ -22,6 +22,10 @@ Tabela e motivos no README, seção **Atraso em relação ao ao vivo**. Em resum
 - Com prefetch, `hls.latency` não cai abaixo de ~5,8 s; alvos menores causam aceleração contínua e travadas. O modo `progressive` do hls.js não ajudou.
 - O watchdog em `watchdog()` faz a recuperação durante a live; `recoverLatency` precisa ficar acima de `hlsSync + 6`.
 
+## Versão web (avaliada e descartada)
+
+Hospedar a página como site para abrir no navegador da TV não funciona: a API da Kick aceita qualquer origem, mas a playlist principal da IVS (`playback.live-video.net`) responde `Access-Control-Allow-Origin: null` para qualquer site, então só páginas sem origem (como o app instalado, `file://`) conseguem lê-la. Contornar com iframe isolado ou proxy seria driblar esse bloqueio e foi descartado. Para outra TV, use o deploy (README, **Instalar em outra TV Samsung**).
+
 ## Restrições
 
 - Não versione `.wgt`, `.buildResult/` nem certificados.
