@@ -1,12 +1,15 @@
 # Kick TV — notas para agentes
 
-App Tizen (Samsung TV): a lógica está em `kick/index.html`, com o hls.js 1.7.5 em `kick/vendor/`. Não há build de front-end nem testes automatizados; a validação real é feita na TV.
+App Tizen (Samsung TV) em **duas versões separadas, de propósito** (pedido do usuário): `kick/` (TVs recentes, hls.js 1.7.5 em `kick/vendor/`, ~3 s) e `kick-legacy/` (TVs de ~2018, player nativo em 1080p com saltos para perto do ao vivo, sem hls.js, ~10 s). Cada uma é um `index.html` independente; uma mudança numa não vale para a outra. Mesmo app ID: instalar uma substitui a outra na TV. Não há build de front-end nem testes automatizados; a validação real é feita na TV.
 
 ## Testar na TV
 
-Use `scripts/deploy-tv.ps1 -Tv <IP>` (com `-DebugPort 9230` para depuração remota). Detalhes no README, seções **Subir pela linha de comando**, **Instalar em outra TV Samsung** e **Depuração remota**. Pontos que custam tempo se esquecidos:
+Use `scripts/deploy-tv.ps1 -Tv <IP>` (`-App kick-legacy` para a versão legacy; `-DebugPort 9230` para depuração remota). Detalhes no README, seções **Subir pela linha de comando**, **Instalar em outra TV Samsung** e **Depuração remota**. Pontos que custam tempo se esquecidos:
 
-- O dispositivo de teste roda **Tizen 9.0 / Chromium 120** (o projeto declara Tizen 10, mas a TV é 9.0). MSE está disponível.
+- Há dois aparelhos de teste: **Tizen 9.0 / Chromium 120** (versão `kick/`) e **Tizen 4.0 / Chromium 56** (2018, versão `kick-legacy/`; ver README, **TVs antigas**). O projeto declara Tizen 10. Em `kick-legacy/`, mantenha o JS em ES5 e o CSS sem `inset`, `min()`, `gap` em flex e `place-items`.
+- `install failed[118012]` = a TV não recebeu o perfil do certificado: `tizen install-permit` (o script já faz).
+- Com abertura automática ligada, o app inicia o último canal ao abrir: se um build travar a TV, cada abertura trava de novo e `localStorage` não chega a ser gravado. Para testar variações, instale builds com padrões diferentes em `LIVE` em vez de mudar `__kick.LIVE` pela depuração.
+- A depuração remota do Chromium 56 não aceita `awaitPromise` e só permite uma conexão por vez.
 - Rode `build-web` antes de `package`.
 - Instale um `.wgt` **sem espaço no nome** (o script copia para `KickTV.wgt`); com espaço o install falha em silêncio e `tizen run` abre a versão antiga.
 - A TV não mostra o IP em "Sobre a TV": use `arp -a` e procure o MAC sem fio dela.

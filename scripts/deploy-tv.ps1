@@ -1,14 +1,21 @@
 <#
 .SYNOPSIS
   Builds, signs, installs and launches Kick TV on a Samsung TV in Developer Mode.
+.DESCRIPTION
+  Two builds share the app id (installing one replaces the other on that TV):
+    -App kick         low latency with hls.js (newer TVs; tested on Tizen 9)
+    -App kick-legacy  native player, 720p, no hls.js (2018-era TVs; tested on Tizen 4)
 .EXAMPLE
   .\scripts\deploy-tv.ps1 -Tv 192.168.0.50
+.EXAMPLE
+  .\scripts\deploy-tv.ps1 -Tv 192.168.0.60 -App kick-legacy
 .EXAMPLE
   .\scripts\deploy-tv.ps1 -Tv 192.168.0.50 -DebugPort 9230   # launch in debug mode and forward DevTools to localhost:9230
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Tv,                  # TV IP (port 26101 is added when missing)
-  [string]$CertProfile = 'KickTV_UN50DU7700',                 # Certificate Manager profile that contains the TV DUID
+  [ValidateSet('kick', 'kick-legacy')][string]$App = 'kick',  # which build to install
+  [string]$CertProfile = 'KickTV_Casa_Pais',                  # Certificate Manager profile that contains the TV DUID
   [string]$TizenStudio = 'C:\tizen-studio',
   [int]$DebugPort = 0
 )
@@ -16,8 +23,8 @@ $ErrorActionPreference = 'Stop'
 $appId  = 'tiagokick3.NativeDiag'
 $tizen  = Join-Path $TizenStudio 'tools\ide\bin\tizen.bat'
 $sdb    = Join-Path $TizenStudio 'tools\sdb.exe'
-$app    = Join-Path $PSScriptRoot '..\kick' | Resolve-Path
-$out    = Join-Path $app '.buildResult'
+$appDir = Join-Path $PSScriptRoot "..\$App" | Resolve-Path
+$out    = Join-Path $appDir '.buildResult'
 if ($Tv -notmatch ':') { $Tv = "${Tv}:26101" }
 
 function Invoke-Step($name, [scriptblock]$cmd, $mustMatch) {
@@ -28,7 +35,9 @@ function Invoke-Step($name, [scriptblock]$cmd, $mustMatch) {
 }
 
 Invoke-Step 'connect' { & $sdb connect $Tv } 'connected' | Out-Null
-Invoke-Step 'build'   { & $tizen build-web -- $app } 'BUILD SUCCESSFUL' | Out-Null
+# A TV that never received this profile's device list rejects the package with "install failed[118012]".
+Invoke-Step 'permit'  { & $tizen security-profiles set-active -n $CertProfile; & $tizen install-permit -s $Tv } 'Install Permitted' | Out-Null
+Invoke-Step 'build'   { & $tizen build-web -- $appDir } 'BUILD SUCCESSFUL' | Out-Null
 Invoke-Step 'package' { & $tizen package -t wgt -s $CertProfile -- $out } 'Package File Location' | Out-Null
 # The TV installer fails silently when the package name has spaces ("Kick Native Diagnostic.wgt").
 $wgt = Get-ChildItem $out -Filter *.wgt | Where-Object Name -ne 'KickTV.wgt' | Sort-Object LastWriteTime | Select-Object -Last 1

@@ -67,7 +67,16 @@ Durante a reprodução, **↑** mostra/esconde o contador:
 
 ## Projeto Tizen
 
-A fonte do app está em [`kick/`](kick/):
+Há duas versões do app, com o mesmo ID (instalar uma substitui a outra naquela TV):
+
+| Pasta | Para | Player | Atraso | Testado em |
+|---|---|---|---|---|
+| [`kick/`](kick/) | TVs recentes | hls.js + prefetch, 1080p | ~3 s | UN50DU7700 (2024, Tizen 9.0) |
+| [`kick-legacy/`](kick-legacy/) | TVs de ~2018 | nativo, 1080p (720p se travar), sem hls.js | ~10 s | UN75NU7100 (2018, Tizen 4.0) |
+
+Tizen 5 a 8 não foram testados; comece pela `kick/` e, se o app fechar sozinho ao tocar, use a `kick-legacy/`. Mudanças numa versão não passam para a outra: aplique nas duas quando fizer sentido.
+
+Arquivos de `kick/`:
 
 - `index.html`: interface, consulta do canal, controles, reprodução de vídeo e controle de latência.
 - `vendor/hls.light.min.js`: hls.js 1.7.5 (Apache-2.0, licença em `vendor/hls.js-LICENSE`).
@@ -75,7 +84,9 @@ A fonte do app está em [`kick/`](kick/):
 - `icon.png`: ícone instalado na TV.
 - `.project` e `.tproject`: metadados de importação e plataforma do Tizen Studio.
 
-O manifesto define o perfil `tv-samsung` e plataforma Tizen TV 10.0 no projeto; a TV de teste roda Tizen 9.0. O app pode exigir ajustes para outros firmwares.
+`kick-legacy/` tem os mesmos arquivos, sem `vendor/`.
+
+O manifesto define o perfil `tv-samsung` e plataforma Tizen TV 10.0 no projeto. O app pode exigir ajustes para outros firmwares.
 
 ## Abrir, empacotar e instalar
 
@@ -89,11 +100,12 @@ O manifesto define o perfil `tv-samsung` e plataforma Tizen TV 10.0 no projeto; 
 O jeito mais simples é o script, que faz tudo abaixo e para com erro claro se algum passo falhar:
 
 ```powershell
-.\scripts\deploy-tv.ps1 -Tv 192.168.0.XX                    # compila, assina, instala e abre
+.\scripts\deploy-tv.ps1 -Tv 192.168.0.XX                    # compila, assina, instala e abre (versão kick/)
+.\scripts\deploy-tv.ps1 -Tv 192.168.0.XX -App kick-legacy   # o mesmo, com a versão para TVs antigas
 .\scripts\deploy-tv.ps1 -Tv 192.168.0.XX -DebugPort 9230    # o mesmo, abrindo em modo de depuração remota
 ```
 
-Parâmetros opcionais: `-CertProfile` (padrão `KickTV_UN50DU7700`) e `-TizenStudio` (padrão `C:\tizen-studio`).
+Parâmetros opcionais: `-App` (`kick` ou `kick-legacy`, padrão `kick`), `-CertProfile` (padrão `KickTV_Casa_Pais`, que autoriza as duas TVs de teste) e `-TizenStudio` (padrão `C:\tizen-studio`).
 
 Passo a passo manual, com o Tizen Studio em `C:\tizen-studio` e um perfil de certificado Samsung TV criado no Certificate Manager (aqui, `KickTV_UN50DU7700`), em PowerShell:
 
@@ -126,9 +138,20 @@ O app não está na loja; cada TV precisa de um PC com o Tizen Studio **na mesma
 1. Na TV nova: **Apps** → digite `12345` no controle → ligue o **Developer Mode** com o IP do PC → reinicie a TV.
 2. No PC: `sdb connect <IP-da-TV>:26101` e descubra o DUID dela com `sdb -s <IP-da-TV>:26101 shell 0 getduid` (ou pelo Device Manager).
 3. No **Certificate Manager**, recrie o certificado de distribuidor Samsung do perfil incluindo o DUID novo, junto com os que já existiam (exige login na conta Samsung). Um mesmo certificado pode autorizar várias TVs.
-4. Rode `.\scripts\deploy-tv.ps1 -Tv <IP-da-TV>`.
+4. Rode `.\scripts\deploy-tv.ps1 -Tv <IP-da-TV> -CertProfile <perfil>`. O script já roda `tizen install-permit`, que envia para a TV a lista de aparelhos do certificado. Sem esse passo, uma TV que nunca recebeu o perfil recusa o pacote com `install failed[118012]`, mesmo com o DUID certo.
 
 Sem o DUID no certificado, a instalação é recusada pela TV.
+
+### TVs antigas: versão `kick-legacy/`
+
+Testado numa UN75NU7100 (2018, Tizen 4.0 / Chromium 56):
+
+- **hls.js derruba o app** segundos depois de se ligar ao vídeo, com qualquer configuração (prefetch, qualidade fixa, Web Worker e limite de 720p foram descartados um a um). Por isso a versão legacy não inclui o hls.js e usa o player nativo.
+- **O player nativo recusa a playlist principal** ("formato não suportado"), mas toca qualquer variante entregue diretamente, inclusive a 1080p60. A versão legacy escolhe a variante (1080p; reconecta em 720p depois de 3 travadas, já que o player nativo não ajusta qualidade sozinho).
+- **Atraso:** sozinho, o player nativo fica ~19 s atrás da playlist (~24 s do ao vivo) e ignora `playbackRate`. Mas, nessa TV, um salto dentro do buffer congela ~3 s e depois segue tocando. A versão legacy salta para 4 s da borda ao começar e de novo se o atraso passar de 12 s (no máximo a cada 30 s): fica a 5–7 s da playlist (~10 s do ao vivo), sem travadas em 1080p. Imagem congelada por 10 s → reconecta.
+- Nessa TV, `video.buffered` para de atualizar depois de um salto; não dá para usá-lo como medida.
+- O botão "Concluído" do teclado virtual envia a tecla 65376 em vez de Enter; a versão legacy aceita as duas.
+- O CSS da versão legacy evita recursos que o Chromium 56 não tem (`inset`, `min()`, `gap` em flex, `place-items`).
 
 Não há versão web para abrir no navegador da TV: a playlist principal da IVS só pode ser lida por páginas sem origem, como o app instalado, e não por sites hospedados.
 

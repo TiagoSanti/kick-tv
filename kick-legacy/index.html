@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#09090b">
+  <title>Kick TV</title>
+  <style>
+    *{box-sizing:border-box}html,body,main{margin:0;width:100%;height:100%;overflow:hidden;background:#09090b;color:#fff;font:22px Arial,sans-serif}
+    .home{height:100%;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 38%,#173116 0,#101311 34%,#09090b 75%)}
+    .content{width:85vw;max-width:900px;display:flex;flex-direction:column;align-items:center;text-align:center}.brand{display:flex;align-items:center;justify-content:center;color:#53fc18;font-size:34px;font-weight:800;letter-spacing:2px}.brand-mark{display:flex;align-items:center;justify-content:center;margin-right:16px;width:58px;height:58px;border-radius:12px;background:#53fc18;color:#09090b;font-size:38px;font-weight:900}
+    h1{font-size:48px;line-height:1.1;margin:42px 0 12px}.subtitle{font-size:23px;color:#bbb;margin:0 0 34px}#channel-form{width:100%;max-width:760px}label{display:block;color:#bbb;font-size:18px;margin-bottom:10px}.input-row{display:flex;align-items:stretch;width:100%;height:66px;margin-inline:auto}.prefix{display:flex;align-items:center;padding:0 16px;background:#202020;color:#aaa;border:1px solid #444;border-right:0;border-radius:8px 0 0 8px;font-size:20px}input{min-width:0;flex:1;padding:0 14px;background:#151515;color:white;border:1px solid #444;font-size:24px}button{display:flex;align-items:center;justify-content:center;align-self:stretch;height:100%;min-height:66px;flex:0 0 auto;padding:0 24px;background:#53fc18;color:#09090b;border:0;border-radius:0 8px 8px 0;font-size:21px;line-height:1;font-weight:700}input:focus,button:focus{outline:4px solid white;outline-offset:3px}button:focus{background:#72ff3f}.message{min-height:30px;color:#b7fa6a;font-size:17px;margin-top:15px;text-align:center}.message.error{color:#ff8787}footer{position:absolute;left:7.5vw;right:7.5vw;bottom:38px;display:flex;justify-content:space-between;color:#999;font-size:15px;letter-spacing:.5px}
+    #watch-view{position:absolute;top:0;right:0;bottom:0;left:0;background:#000}#video{width:100%;height:100%;object-fit:contain;background:#000} .hidden{display:none!important}
+    #autoplay-toggle{align-self:center;margin-top:26px;min-height:54px;height:auto;padding:0 22px;border:1px solid #444;border-radius:8px;background:#1b1b1b;color:#ccc;font-size:19px;font-weight:400}
+    #autoplay-toggle b{margin-left:8px;color:#53fc18}#autoplay-toggle.off b{color:#999}#autoplay-toggle:focus{background:#2a2a2a;color:#fff}
+    #latency-hud{position:absolute;top:24px;right:24px;padding:10px 14px;background:rgba(0,0,0,.72);border-radius:8px;color:#b7fa6a;font:16px/1.45 monospace;white-space:pre;pointer-events:none}
+  </style>
+</head>
+<body>
+  <main>
+    <section id="welcome" class="home" aria-labelledby="title">
+      <div class="content">
+        <div class="brand"><span class="brand-mark">K</span><span>KICK TV</span></div>
+        <h1 id="title">Assista à Kick na sua TV.</h1>
+        <form id="channel-form">
+          <div class="input-row"><span class="prefix">kick.com/</span><input id="channel" name="channel" value="" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nome do canal da Kick" autofocus tabindex="0"></div>
+        </form>
+        <button id="autoplay-toggle" type="button" aria-pressed="true">Abrir direto no último canal:<b>Ligado</b></button>
+        <div id="message" class="message" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+    <section id="watch-view" class="hidden" aria-label="Transmissão">
+      <video id="video" autoplay playsinline preload="auto"></video>
+      <div id="latency-hud" aria-hidden="true"></div>
+    </section>
+  </main>
+  <script>
+  /* LEGACY build for 2018-era TVs (tested: UN75NU7100, Tizen 4.0 / Chromium 56). hls.js crashes the app there, so
+     this build has no hls.js and always uses the native player. The native player rejects the IVS master playlist but
+     plays the 1080p60 variant when given it directly, so this build picks the variant itself (1080p, 720p after repeated
+     stalls) and jumps near the live edge (~10 s behind live instead of ~24 s). The low-latency build for newer TVs is ../kick/. */
+  (function(){
+    'use strict';
+    var form=document.getElementById('channel-form'),input=document.getElementById('channel'),message=document.getElementById('message');
+    var welcome=document.getElementById('welcome'),watchView=document.getElementById('watch-view'),video=document.getElementById('video'),requestId=0,channel='';
+    /* Open the last channel automatically when the app starts (on by default; stored per TV). */
+    var autoplayToggle=document.getElementById('autoplay-toggle'),autoplay=true;
+    try{autoplay=localStorage.getItem('kick-tv.autoplay')!=='0';}catch(ignore){}
+    function renderAutoplay(){autoplayToggle.className=autoplay?'':'off';autoplayToggle.setAttribute('aria-pressed',String(autoplay));autoplayToggle.lastChild.textContent=autoplay?'Ligado':'Desligado';}
+    autoplayToggle.addEventListener('click',function(){autoplay=!autoplay;try{localStorage.setItem('kick-tv.autoplay',autoplay?'1':'0');}catch(ignore){}renderAutoplay();});
+    renderAutoplay();
+    function setMessage(text,error){message.textContent=text;message.className=error?'message error':'message';}
+    /* Latency.
+       Measured on the test TV (Tizen 9): the native HLS player starts ~19 s behind the playlist end (3 x TARGETDURATION),
+       ignores playbackRate, and freezes after any seek until it has ~13 s buffered again. So with the native engine we only
+       observe; low latency comes from hls.js (MSE), which keeps its own buffer near the live edge. */
+    var hud=document.getElementById('latency-hud'),hudVisible=true,liveTimer=0,hls=null;
+    /* Defaults measured on the test TV (gaules, 1080p60): ~3 s real latency, no stalls, 1080p. With prefetch, hls.latency
+       cannot go below ~5.8 s (the prefetched edge is still being produced): lower targets make hls.js run at 1.15x, drain
+       the buffer and stall. recoverLatency must stay above hlsSync + 6 (hls.js adds up to one target duration per stall). */
+    /* Speed control: hls.js's own (maxLiveSyncPlaybackRate) toggled 1x/1.05x several times a second around the target,
+       and every playbackRate change glitches the TV's audio. hls.js control is off (hlsMaxRate 1); the watchdog speeds up
+       only when the smoothed latency is clearly behind, and at most once every catchupMinGapMs. */
+    var LIVE={engine:'native',hlsSync:5.5,hlsMaxLatency:11.5,hlsMaxRate:1,catchupRate:1.1,catchupAbove:1.5,catchupUntil:0.3,catchupMinGapMs:10000,prefetch:true,progressive:false,pinTopLevel:true,worker:true,maxHeight:1080,fallbackHeight:720,oldTizenHls:false,nativeMargin:4,nativeRejumpAbove:12,nativeJumpGapMs:30000,nativeFrozenRestartSecs:10,
+      recoverLatency:12,recoverAfterTicks:3,frozenJumpSecs:5,frozenRestartSecs:12,minRestartGapMs:20000,netErrorsRestart:3};
+    var recoveries=0,lastRestart=0,netErrors=[];
+    var live;
+    function resetLive(){live={stalls:0,playing:false,lastWall:0,lastMedia:0,speed:NaN,frozen:0,behind:0,lastCt:-1,paused:0,lastStall:0,latEma:NaN,lastRateChange:0,rateChanges:0};}
+    function liveEdge(){var s=video.seekable;return s&&s.length?s.end(s.length-1):NaN;}
+    function bufferAhead(){var b=video.buffered,t=video.currentTime;for(var i=0;i<b.length;i++){if(b.start(i)<=t+0.1&&t<=b.end(i))return b.end(i)-t;}return 0;}
+    function measureSpeed(now){
+      var t=video.currentTime;
+      if(live.lastWall&&!video.seeking&&!video.paused){var s=(t-live.lastMedia)/((now-live.lastWall)/1000);if(s>=0&&s<3)live.speed=isNaN(live.speed)?s:live.speed*0.6+s*0.4;}
+      live.lastWall=now;live.lastMedia=t;
+    }
+    /* Real latency = server clock - #EXT-X-PROGRAM-DATE-TIME of the frame on screen (hls.js only). The TV clock can be
+       seconds off, so it is corrected with the SERVER-TIME the IVS master playlist sends as session data. */
+    var clockOffset=0;
+    function clockLatency(){var d=hls&&hls.playingDate;return d?(Date.now()+clockOffset-d.getTime())/1000:NaN;}
+    function setRate(rate){if(video.playbackRate===rate)return;video.playbackRate=rate;live.lastRateChange=Date.now();live.rateChanges++;}
+    function jumpToLive(){
+      if(live){live.latEma=NaN;setRate(1);}
+      if(hls){var p=hls.liveSyncPosition;if(isFinite(p)&&p>video.currentTime){traceEvent('jump->'+p.toFixed(2));video.currentTime=p;}return;}
+      var edge=liveEdge();if(isFinite(edge)){var to=Math.max(0,Math.floor((edge-LIVE.nativeMargin)/2)*2);if(live)live.lastJump=Date.now();traceEvent('jump->'+to);video.currentTime=to;}/* see nativeWatchdog */
+    }
+    /* Watchdog: keeps the stream live for hours without anyone touching the remote. */
+    function restartStream(reason){
+      var now=Date.now();if(now-lastRestart<LIVE.minRestartGapMs)return false;
+      lastRestart=now;recoveries++;traceEvent('restart:'+reason);startPlayback(channel,true);return true;
+    }
+    /* Native catch-up (measured on the Tizen 4 TV): playbackRate is ignored, but a seek inside the buffer freezes ~3 s and
+       then plays on. The player starts ~19 s behind the playlist end; jumping 4 s from the end settles at 5-7 s (the
+       edge moves during the ~3 s freeze) with no stalls, at 720p and at 1080p (2.5 min each); a 6 s margin settled at
+       8-10 s. Jumps land on 2 s segment boundaries. video.buffered stops updating after a seek here: do not rely on it. */
+    function nativeWatchdog(){
+      if(document.hidden||!live.playing||video.paused||video.seeking)return;
+      var now=Date.now(),ct=video.currentTime,edge=liveEdge(),lag=edge-ct;
+      var settling=now-(live.lastJump||0)<6000;
+      live.frozen=(!settling&&Math.abs(ct-live.lastCt)<0.1)?live.frozen+1:0;live.lastCt=ct;
+      if(live.frozen>=LIVE.nativeFrozenRestartSecs&&restartStream('frozen'))return;
+      if(isFinite(lag)&&lag>LIVE.nativeRejumpAbove&&now-(live.lastJump||0)>LIVE.nativeJumpGapMs){
+        var to=Math.floor((edge-LIVE.nativeMargin)/2)*2;
+        if(to>ct+2){live.lastJump=now;recoveries++;traceEvent('native-jump->'+to+' from lag '+lag.toFixed(1));video.currentTime=to;}
+      }
+    }
+    function watchdog(){
+      if(!hls){nativeWatchdog();return;}
+      if(document.hidden||!live.playing)return;
+      var ct=video.currentTime;
+      /* Paused without the user asking (the app has no pause key): resume. */
+      if(video.paused){if(++live.paused>=3){live.paused=0;traceEvent('resume');var p=video.play();if(p&&p.catch)p.catch(function(){});}return;}
+      live.paused=0;
+      /* Frozen picture: playing but currentTime is not moving. */
+      live.frozen=(!video.seeking&&Math.abs(ct-live.lastCt)<0.1)?live.frozen+1:0;live.lastCt=ct;
+      if(live.frozen===LIVE.frozenJumpSecs){recoveries++;traceEvent('recover:frozen');hls.startLoad();jumpToLive();}
+      if(live.frozen>=LIVE.frozenRestartSecs&&restartStream('frozen'))return;
+      /* Drifted too far behind (hls.latency is measured against the playlist, so it does not depend on the TV clock). */
+      /* hls.js adds 1 s to its target per stall (up to +6 s here) and never removes it; after a calm minute, go back to the base target. */
+      if(hls.targetLatency>LIVE.hlsSync+0.01&&Date.now()-live.lastStall>60000){traceEvent('target-reset:'+hls.targetLatency.toFixed(1));hls.targetLatency=LIVE.hlsSync;}
+      var lat=hls.latency;
+      /* Gentle catch-up with hysteresis on the smoothed latency (hls.latency saw-tooths ~1 s with each playlist update). */
+      if(typeof lat==='number'){
+        live.latEma=isNaN(live.latEma)?lat:live.latEma*0.8+lat*0.2;
+        var over=live.latEma-hls.targetLatency,buf=bufferAhead();
+        if(video.playbackRate===1){if(over>LIVE.catchupAbove&&buf>1.5&&Date.now()-live.lastRateChange>LIVE.catchupMinGapMs)setRate(LIVE.catchupRate);}
+        else if(over<=LIVE.catchupUntil||buf<0.8)setRate(1);
+      }
+      live.behind=(typeof lat==='number'&&lat>LIVE.recoverLatency)?live.behind+1:0;
+      if(live.behind>=LIVE.recoverAfterTicks){live.behind=0;recoveries++;traceEvent('recover:latency '+lat.toFixed(1));jumpToLive();}
+    }
+    function liveTick(){
+      if(watchView.classList.contains('hidden'))return;
+      measureSpeed(Date.now());
+      try{watchdog();}catch(e){traceEvent('watchdog-error:'+e.message);}
+      traceEvent('tick');renderHud();
+    }
+    document.addEventListener('visibilitychange',function(){
+      /* Back from the Home screen: the stream is minutes behind or dead, so reconnect. */
+      if(!document.hidden&&!watchView.classList.contains('hidden')){lastRestart=0;restartStream('visible');}
+    });
+    window.addEventListener('online',function(){if(!watchView.classList.contains('hidden')){lastRestart=0;restartStream('online');}});
+    function fmt(n,d){return typeof n==='number'&&isFinite(n)?n.toFixed(d):'—';}
+    function renderHud(){try{drawHud();}catch(e){traceEvent('hud-error:'+e.message);}}/* diagnostics must never break playback */
+    function drawHud(){
+      if(!hudVisible){hud.classList.add('hidden');return;}
+      hud.classList.remove('hidden');
+      var lag=liveEdge()-video.currentTime,level=hls&&hls.levels&&hls.levels[hls.currentLevel];
+      hud.textContent=
+        'motor    '+(hls?'hls.js':'nativo')+(level?'  '+level.height+'p':'')+'\n'+
+        'ao vivo  '+(isFinite(clockLatency())?fmt(clockLatency(),1)+' s atrás':'—')+'\n'+
+        'playlist '+(isFinite(lag)?fmt(lag,1)+' s':'—')+(hls?'  (alvo '+fmt(hls.targetLatency,1)+')':'')+'\n'+
+        'buffer   '+fmt(bufferAhead(),1)+' s\n'+
+        'vel.     '+fmt(video.playbackRate,2)+'x  efetiva '+fmt(live.speed,2)+'x · trocas '+live.rateChanges+'\n'+
+        'travadas '+live.stalls+' · recuperações '+recoveries+'\n'+
+        '↑ esconder · → ir ao vivo';
+    }
+    function startLiveSync(){stopLiveSync();resetLive();liveTimer=setInterval(liveTick,1000);renderHud();}
+    function stopLiveSync(){if(liveTimer){clearInterval(liveTimer);liveTimer=0;}}
+    /* IVS low-latency HLS lists the segments still being produced as #EXT-X-PREFETCH. hls.js ignores them, so this
+       playlist loader turns them into regular segments; the CDN streams them while they are being produced. */
+    function rewritePrefetch(text){
+      var lines=text.split('\n'),dur='2.000',out=[];
+      for(var i=0;i<lines.length;i++){
+        var l=lines[i];
+        if(l.indexOf('#EXTINF:')===0)dur=l.slice(8).split(',')[0];
+        if(l.indexOf('#EXT-X-PREFETCH:')===0){out.push('#EXTINF:'+dur+',');out.push(l.slice(16));}else out.push(l);
+      }
+      return out.join('\n');
+    }
+    function PrefetchPlaylistLoader(config){
+      var loader=new Hls.DefaultConfig.loader(config),load=loader.load.bind(loader);
+      loader.load=function(context,cfg,callbacks){
+        if(context.type==='level'){
+          var onSuccess=callbacks.onSuccess;
+          callbacks=Object.assign({},callbacks,{onSuccess:function(resp,stats,ctx,net){if(typeof resp.data==='string')resp.data=rewritePrefetch(resp.data);onSuccess(resp,stats,ctx,net);}});
+        }
+        load(context,cfg,callbacks);
+      };
+      return loader;
+    }
+    function destroyHls(){if(hls){hls.destroy();hls=null;}}
+    /* hls.js (MSE) crashes the whole app a few seconds into playback on a 2018 TV (UN75NU7100, Tizen 4.0) with any
+       config: prefetch, pinned level and worker were each ruled out. The native player works there, with ~20 s latency.
+       Verified good on Tizen 9.0; versions 5-8 are untested and use hls.js. */
+    var tizenMajor=(function(){var m=/Tizen (\d+)/.exec(navigator.userAgent);return m?parseInt(m[1],10):NaN;})();
+    /* The Tizen 4.0 native player refuses the IVS master playlist ("format not supported") but plays any single variant,
+       1080p60 included, so the variant is picked here, up to LIVE.maxHeight. */
+    function maxHeight(){return LIVE.maxHeight||(tizenMajor<5?720:0);}
+    function cappedLevel(levels){var top=levels.length-1,cap=maxHeight();if(cap){for(var i=levels.length-1;i>=0;i--){if(levels[i].height<=cap){top=i;break;}}}return top;}
+    function canUseHls(){return LIVE.engine==='hls'&&(LIVE.oldTizenHls||!(tizenMajor<5))&&window.Hls&&Hls.isSupported();}
+    /* Native player on a capped TV: hand it the best variant playlist under the cap instead of the master. */
+    function attachNative(url){
+      if(!maxHeight()){video.src=url;video.load();return;}
+      fetch(url,{cache:'no-store',credentials:'omit'}).then(function(r){return r.text();}).then(function(text){
+        var lines=text.split('\n'),best=null,bestH=0,cap=maxHeight();
+        for(var i=0;i<lines.length;i++){var m=/^#EXT-X-STREAM-INF:.*RESOLUTION=\d+x(\d+)/.exec(lines[i]);if(m){var hgt=parseInt(m[1],10);if(hgt<=cap&&hgt>bestH){bestH=hgt;best=new URL(lines[i+1].trim(),url).href;}}}
+        traceEvent('native-variant:'+(best?bestH:'master'));video.src=best||url;video.load();video.play();
+      }).catch(function(){video.src=url;video.load();video.play();});
+    }
+    function attachStream(url){
+      destroyHls();video.playbackRate=1;
+      if(canUseHls()){
+        hls=new Hls({lowLatencyMode:true,liveSyncDuration:LIVE.hlsSync,liveMaxLatencyDuration:LIVE.hlsMaxLatency,maxLiveSyncPlaybackRate:LIVE.hlsMaxRate,
+          maxBufferLength:10,backBufferLength:10,enableWorker:LIVE.worker,startFragPrefetch:true,progressive:LIVE.progressive,
+          pLoader:LIVE.prefetch?PrefetchPlaylistLoader:undefined});
+        var current=hls;
+        hls.on(Hls.Events.ERROR,function(evt,d){
+          if(current!==hls)return;traceEvent('hls:'+d.details+(d.fatal?':fatal':''));
+          if(d.details===Hls.ErrorDetails.BUFFER_STALLED_ERROR){
+            live.stalls++;live.lastStall=Date.now();
+            /* Quality is pinned (see MANIFEST_PARSED): step down one level after every 3 stalls. */
+            if(LIVE.pinTopLevel&&live.stalls%3===0&&hls.loadLevel>0){hls.loadLevel=hls.loadLevel-1;traceEvent('level-down:'+hls.loadLevel);}
+          }
+          if(!d.fatal)return;
+          if(d.type===Hls.ErrorTypes.NETWORK_ERROR){
+            var now=Date.now();netErrors=netErrors.filter(function(t){return now-t<30000;});netErrors.push(now);
+            if(netErrors.length>=LIVE.netErrorsRestart){netErrors=[];lastRestart=0;restartStream('network');}else hls.startLoad();
+          }
+          else if(d.type===Hls.ErrorTypes.MEDIA_ERROR)hls.recoverMediaError();
+          else{destroyHls();attachNative(url);}/* unrecoverable: fall back to the native player */
+        });
+        /* Prefetched segments arrive at the stream's own pace, so hls.js reads them as a slow network and drops to
+           360p. With prefetch the bandwidth estimate is meaningless: pin the top level instead of using ABR. */
+        hls.on(Hls.Events.MANIFEST_PARSED,function(evt,d){
+          if(!d.levels.length)return;var top=cappedLevel(d.levels);
+          if(maxHeight())hls.autoLevelCapping=top;hls.startLevel=top;
+          if(LIVE.pinTopLevel){hls.loadLevel=top;traceEvent('level-pin:'+top);}
+        });
+        hls.on(Hls.Events.MANIFEST_LOADED,function(evt,d){var s=d.sessionData&&d.sessionData['SERVER-TIME'];if(s&&s.VALUE){clockOffset=parseFloat(s.VALUE)*1000-Date.now();traceEvent('clock-offset:'+(clockOffset/1000).toFixed(2));}});
+        hls.loadSource(url);hls.attachMedia(video);
+      }else attachNative(url);
+    }
+    video.addEventListener('playing',function(){if(live)live.playing=true;});
+    /* The native player has no adaptive bitrate: after 3 stalls (not caused by our own jumps), reconnect at fallbackHeight. */
+    video.addEventListener('waiting',function(){
+      if(!live||!live.playing||hls||video.seeking||Date.now()-(live.lastJump||0)<6000)return;
+      live.stalls++;
+      if(live.stalls>=3&&LIVE.maxHeight>LIVE.fallbackHeight){traceEvent('quality-down:'+LIVE.fallbackHeight);LIVE.maxHeight=LIVE.fallbackHeight;lastRestart=0;restartStream('quality-down');}
+    });
+    video.addEventListener('seeked',function(){if(live)live.lastWall=0;});
+    /* Diagnostics: event/tick trace readable through remote debugging (window.__kick). */
+    var trace=[];
+    function traceEvent(type){
+      var b=video.buffered,s=video.seekable;
+      trace.push({t:Date.now(),e:type,ct:+video.currentTime.toFixed(2),se:s&&s.length?+s.end(s.length-1).toFixed(2):null,
+        be:b&&b.length?+b.end(b.length-1).toFixed(2):null,rs:video.readyState,rate:video.playbackRate,p:video.paused,lat:+fmt(clockLatency(),2)||null});
+      if(trace.length>3000)trace.splice(0,500);
+    }
+    ['waiting','playing','stalled','seeking','seeked','pause','play','ratechange','canplay','loadedmetadata','error','emptied'].forEach(function(type){video.addEventListener(type,function(){traceEvent(type);});});
+    window.__kick={LIVE:LIVE,video:video,trace:trace,state:function(){return live;},hls:function(){return hls;},clockLatency:clockLatency,play:function(c){startPlayback(c);}};
+    resetLive();
+    function showHome(text,error){requestId++;stopLiveSync();destroyHls();video.pause();video.removeAttribute('src');video.load();watchView.classList.add('hidden');welcome.classList.remove('hidden');setMessage(text||'Digite o canal e pressione OK/Enter para assistir.',!!error);input.value=channel;input.focus();}
+    function startPlayback(raw,automatic){
+      var normalized=raw.trim().replace(/^@/,'').toLowerCase();
+      if(!/^[a-z0-9_]{1,30}$/.test(normalized)){setMessage('Digite um nome de canal válido.',true);input.focus();return;}
+      channel=normalized;input.value=channel;try{localStorage.setItem('kick-tv.last-channel',channel);}catch(ignore){}
+      var thisRequest=++requestId;setMessage('Conectando à transmissão…',false);if(!automatic){recoveries=0;netErrors=[];}
+      fetch('https://kick.com/api/v2/channels/'+encodeURIComponent(channel)+'/livestream',{method:'GET',cache:'no-store',credentials:'omit'})
+        .then(function(r){if(r.status===404)throw new Error('Canal “'+channel+'” não encontrado. Confira o nome e tente novamente.');if(!r.ok)throw new Error('Não foi possível consultar a Kick (HTTP '+r.status+').');return r.json();})
+        .then(function(json){
+          if(thisRequest!==requestId)return;
+          var data=json&&json.data;if(!data||!data.playback_url)throw new Error('O canal “'+channel+'” está offline no momento.');
+          var u=new URL(data.playback_url);if(u.protocol!=='https:'||!u.pathname.toLowerCase().endsWith('.m3u8'))throw new Error('A Kick retornou um fluxo incompatível.');
+          welcome.classList.add('hidden');watchView.classList.remove('hidden');
+          video.muted=false;video.defaultMuted=false;attachStream(u.href);startLiveSync();
+          var playPromise=video.play();if(playPromise&&playPromise.catch)playPromise.catch(function(){/* No overlay: remote Play can retry. */});
+        }).catch(function(e){if(thisRequest===requestId)showHome(e.message,true);});
+    }
+    form.addEventListener('submit',function(e){e.preventDefault();startPlayback(input.value);});
+    video.addEventListener('error',function(){if(video.error&&video.error.code===4)showHome('Esta TV não conseguiu reproduzir o formato retornado.',true);});
+    document.addEventListener('keydown',function(e){
+      var key=e.key,code=e.keyCode;
+      if(watchView.classList.contains('hidden')){
+        /* 65376 = "Done" on the Tizen on-screen keyboard (older TVs send it instead of Enter). */
+        if(document.activeElement===input&&(key==='Enter'||code===13||code===65376)){
+          e.preventDefault();startPlayback(input.value);return;
+        }
+        if(document.activeElement===input&&(key==='ArrowDown'||code===40)){e.preventDefault();autoplayToggle.focus();return;}
+        if(document.activeElement===autoplayToggle&&(key==='ArrowUp'||code===38)){e.preventDefault();input.focus();return;}
+      }
+      if(!watchView.classList.contains('hidden')){
+        if(key==='ArrowUp'||code===38){e.preventDefault();hudVisible=!hudVisible;renderHud();return;}
+        if(key==='ArrowRight'||code===39){e.preventDefault();jumpToLive();return;}
+      }
+      if(key==='Escape'||key==='Backspace'||key==='BrowserBack'||code===10009||code===461){if(!watchView.classList.contains('hidden')){e.preventDefault();showHome('',false);}return;}
+      if(!watchView.classList.contains('hidden')&&(key==='MediaPlay'||key==='Enter'||code===415)){e.preventDefault();video.muted=false;var p=video.play();if(p&&p.catch)p.catch(function(){});}
+    });
+    try{var last=localStorage.getItem('kick-tv.last-channel');if(last&&/^[a-zA-Z0-9_]{1,30}$/.test(last))channel=last;}catch(ignore){}
+    input.value=channel;input.focus();
+    if(autoplay&&channel)startPlayback(channel);
+  }());
+  </script>
+</body>
+</html>
