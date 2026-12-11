@@ -21,6 +21,7 @@ Tabela e motivos no README, seção **Atraso em relação ao ao vivo**. Em resum
 - Padrão atual: hls.js + loader que converte `#EXT-X-PREFETCH` (IVS) em segmentos + maior qualidade fixa + `hlsSync` 5,5 → ~3 s de latência real, sem travadas.
 - Com prefetch, `hls.latency` não cai abaixo de ~5,8 s; alvos menores causam aceleração contínua e travadas. O modo `progressive` do hls.js não ajudou.
 - O watchdog em `watchdog()` faz a recuperação durante a live; `recoverLatency` precisa ficar acima de `hlsSync + 6`.
+- **Não reative o controle de velocidade do hls.js** (`maxLiveSyncPlaybackRate` > 1): ele troca a velocidade várias vezes por segundo e cada troca causa falhas no áudio da TV. A aceleração é feita pelo watchdog, com histerese (`catchup*` em `LIVE`).
 
 ## Versão web (avaliada e descartada)
 

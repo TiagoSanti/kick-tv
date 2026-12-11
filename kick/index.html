@@ -55,11 +55,14 @@
     /* Defaults measured on the test TV (gaules, 1080p60): ~3 s real latency, no stalls, 1080p. With prefetch, hls.latency
        cannot go below ~5.8 s (the prefetched edge is still being produced): lower targets make hls.js run at 1.15x, drain
        the buffer and stall. recoverLatency must stay above hlsSync + 6 (hls.js adds up to one target duration per stall). */
-    var LIVE={engine:'hls',hlsSync:5.5,hlsMaxLatency:11.5,hlsMaxRate:1.15,prefetch:true,progressive:false,pinTopLevel:true,
+    /* Speed control: hls.js's own (maxLiveSyncPlaybackRate) toggled 1x/1.05x several times a second around the target,
+       and every playbackRate change glitches the TV's audio. hls.js control is off (hlsMaxRate 1); the watchdog speeds up
+       only when the smoothed latency is clearly behind, and at most once every catchupMinGapMs. */
+    var LIVE={engine:'hls',hlsSync:5.5,hlsMaxLatency:11.5,hlsMaxRate:1,catchupRate:1.1,catchupAbove:1.5,catchupUntil:0.3,catchupMinGapMs:10000,prefetch:true,progressive:false,pinTopLevel:true,
       recoverLatency:12,recoverAfterTicks:3,frozenJumpSecs:5,frozenRestartSecs:12,minRestartGapMs:20000,netErrorsRestart:3};
     var recoveries=0,lastRestart=0,netErrors=[];
     var live;
-    function resetLive(){live={stalls:0,playing:false,lastWall:0,lastMedia:0,speed:NaN,frozen:0,behind:0,lastCt:-1,paused:0,lastStall:0};}
+    function resetLive(){live={stalls:0,playing:false,lastWall:0,lastMedia:0,speed:NaN,frozen:0,behind:0,lastCt:-1,paused:0,lastStall:0,latEma:NaN,lastRateChange:0,rateChanges:0};}
     function liveEdge(){var s=video.seekable;return s&&s.length?s.end(s.length-1):NaN;}
     function bufferAhead(){var b=video.buffered,t=video.currentTime;for(var i=0;i<b.length;i++){if(b.start(i)<=t+0.1&&t<=b.end(i))return b.end(i)-t;}return 0;}
     function measureSpeed(now){
@@ -71,7 +74,9 @@
        seconds off, so it is corrected with the SERVER-TIME the IVS master playlist sends as session data. */
     var clockOffset=0;
     function clockLatency(){var d=hls&&hls.playingDate;return d?(Date.now()+clockOffset-d.getTime())/1000:NaN;}
+    function setRate(rate){if(video.playbackRate===rate)return;video.playbackRate=rate;live.lastRateChange=Date.now();live.rateChanges++;}
     function jumpToLive(){
+      if(live){live.latEma=NaN;setRate(1);}
       if(hls){var p=hls.liveSyncPosition;if(isFinite(p)&&p>video.currentTime){traceEvent('jump->'+p.toFixed(2));video.currentTime=p;}return;}
       var edge=liveEdge();if(isFinite(edge)){traceEvent('jump->'+(edge-14).toFixed(2));video.currentTime=Math.max(0,edge-14);}/* native needs ~13 s buffered or it freezes */
     }
@@ -94,6 +99,13 @@
       /* hls.js adds 1 s to its target per stall (up to +6 s here) and never removes it; after a calm minute, go back to the base target. */
       if(hls.targetLatency>LIVE.hlsSync+0.01&&Date.now()-live.lastStall>60000){traceEvent('target-reset:'+hls.targetLatency.toFixed(1));hls.targetLatency=LIVE.hlsSync;}
       var lat=hls.latency;
+      /* Gentle catch-up with hysteresis on the smoothed latency (hls.latency saw-tooths ~1 s with each playlist update). */
+      if(typeof lat==='number'){
+        live.latEma=isNaN(live.latEma)?lat:live.latEma*0.8+lat*0.2;
+        var over=live.latEma-hls.targetLatency,buf=bufferAhead();
+        if(video.playbackRate===1){if(over>LIVE.catchupAbove&&buf>1.5&&Date.now()-live.lastRateChange>LIVE.catchupMinGapMs)setRate(LIVE.catchupRate);}
+        else if(over<=LIVE.catchupUntil||buf<0.8)setRate(1);
+      }
       live.behind=(typeof lat==='number'&&lat>LIVE.recoverLatency)?live.behind+1:0;
       if(live.behind>=LIVE.recoverAfterTicks){live.behind=0;recoveries++;traceEvent('recover:latency '+lat.toFixed(1));jumpToLive();}
     }
@@ -119,7 +131,7 @@
         'ao vivo  '+(isFinite(clockLatency())?fmt(clockLatency(),1)+' s atrás':'—')+'\n'+
         'playlist '+(isFinite(lag)?fmt(lag,1)+' s':'—')+(hls?'  (alvo '+fmt(hls.targetLatency,1)+')':'')+'\n'+
         'buffer   '+fmt(bufferAhead(),1)+' s\n'+
-        'vel.     '+fmt(video.playbackRate,2)+'x  efetiva '+fmt(live.speed,2)+'x\n'+
+        'vel.     '+fmt(video.playbackRate,2)+'x  efetiva '+fmt(live.speed,2)+'x · trocas '+live.rateChanges+'\n'+
         'travadas '+live.stalls+' · recuperações '+recoveries+'\n'+
         '↑ esconder · → ir ao vivo';
     }

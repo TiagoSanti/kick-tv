@@ -38,7 +38,8 @@ Medições numa UN50DU7700 (Tizen 9.0 / Chromium 120), canal ao vivo em 1080p60:
 
 Por que cada peça existe:
 
-- **hls.js no lugar do player nativo**: o nativo não deixa controlar o buffer. Com MSE, o hls.js mantém a reprodução perto do fim da playlist e acelera até 1,15x quando fica para trás (na TV a aceleração funciona com MSE, mas não no player nativo).
+- **hls.js no lugar do player nativo**: o nativo não deixa controlar o buffer. Com MSE, o hls.js mantém a reprodução perto do fim da playlist (na TV, `playbackRate` funciona com MSE, mas não no player nativo).
+- **Aceleração com histerese, não a do hls.js**: o controle de velocidade do hls.js alternava 1x/1,05x várias vezes por segundo em volta do alvo (366 trocas em 15 min), e cada troca causa falhas no áudio da TV. Ele fica desligado (`maxLiveSyncPlaybackRate: 1`); o watchdog acelera para 1,1x só quando o atraso médio passa 1,5 s do alvo, volta a 1x a 0,3 s do alvo e espera 10 s antes de acelerar de novo. Medido: 0 trocas em 2 min estável; um atraso forçado de 7,4 s voltou a 2,7 s com só 2 trocas.
 - **Prefetch**: a Kick usa Amazon IVS, que lista os segmentos ainda em produção como `#EXT-X-PREFETCH`. Um loader de playlist converte essas linhas em segmentos normais e a CDN os entrega enquanto são gerados. Isso tira ~1,5 s.
 - **Qualidade fixa na maior variante**: segmentos em prefetch chegam no ritmo da própria transmissão, e o hls.js interpretava isso como rede lenta, caindo para 360p. Com prefetch o app fixa a maior qualidade e desce um nível a cada 3 travadas.
 - **Alvo de 5,5 s**: com prefetch, a medida de atraso do hls.js não cai abaixo de ~5,8 s (parte da borda ainda está sendo produzida). Alvos menores fazem o hls.js acelerar sem parar, esvaziar o buffer e travar.
